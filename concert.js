@@ -3,7 +3,7 @@
 const $=id=>document.getElementById(id);
 const host=document.body.dataset.role==='host';
 const WS='wss://dreamecho.onrender.com/concert-v1';
-let ws, desired=false, joined=false, live=false, room='', secret='', retry=0, retryTimer, syncTimer, generation=0, offset=0, syncSamples=[], seq=0, output=null,input=null,access=null,mode=null,latency=500, audio=null, gain=null, loadPromise=null, enabled=false;
+let ws, desired=false, joined=false, live=false, room='', secret='', retry=0, retryTimer, syncTimer, generation=0, offset=0, syncSamples=[], seq=0, output=null,input=null,access=null,mode=null,latency=500, audio=null, gain=null, loadPromise=null, enabled=false, audioChoice=0;
 const samples=new Map(), voices=new Map(), held=new Map(), pedal=new Map(), activeVisual=new Set(), pending=new Set(), fingers=new Map(), channelControls=new Map();
 const savedKey='dreamecho.concert.host.v1';
 function setStatus(text,l=false){$('statusText').textContent=text;$('connection').classList.toggle('live',l)}
@@ -181,7 +181,8 @@ function refreshDevices(){
  $('device').replaceChildren(new Option(host?'Teclado en pantalla':'Selecciona el dispositivo',''),...list.map(d=>new Option(d.name||'Dispositivo MIDI',d.id)));
  const id=list.some(d=>d.id===prev)?prev:list.length===1?list[0].id:'';
  $('device').value=id;
- if(host?input?.id!==id:output?.id!==id)selectDevice();
+ const selected=id?(host?access.inputs:access.outputs).get(id)||null:null;
+ if(host?input!==selected:output!==selected||!enabled)selectDevice();
 }
 function selectDevice(){
  const id=$('device').value;
@@ -197,30 +198,32 @@ function selectDevice(){
  }
 }
 async function chooseMidi(){
+ const choice=++audioChoice;
  try{
   if(!navigator.requestMIDIAccess)throw Error('Web MIDI no disponible. Usa MIDIWeb en iPhone/iPad.');
-  if(!host){panic();enabled=false;mode='midi';$('deviceField').hidden=false;}
-  access=await navigator.requestMIDIAccess({sysex:false});access.onstatechange=()=>{if(host||mode==='midi')refreshDevices()};
+  if(!host){panic();enabled=false;mode='midi';output=null;$('deviceField').hidden=false;}
+  const requested=await navigator.requestMIDIAccess({sysex:false});if(choice!==audioChoice)return;access=requested;access.onstatechange=()=>{if(host||mode==='midi')refreshDevices()};
   refreshDevices();
   if(host){if(!access.inputs.size)err('No se han encontrado entradas MIDI. Puedes usar el teclado en pantalla.');else err();}
   else if(!access.outputs.size)$('audioStatus').textContent='No se han detectado salidas MIDI.';
  }catch(e){err(e.message||'No se pudo acceder al MIDI.');}
 }
 async function chooseVirtual(){
+ const choice=++audioChoice;
  if(host){if(enabled){enabled=false;for(const k of [...voices.keys()])stopVoice(k,.06);held.clear();pedal.clear();$('monitor').textContent='Activar piano virtual local';return;}}
- else{panic();enabled=false;mode='virtual';$('deviceField').hidden=true;$('audioStatus').textContent='Preparando el piano virtual…';}
- try{const loading=prepareAudio();await audio.resume();enabled=true;if(host)$('monitor').textContent='Desactivar piano virtual local';
+ else{panic();enabled=false;mode='virtual';output=null;$('deviceField').hidden=true;$('audioStatus').textContent='Preparando el piano virtual…';}
+ try{const loading=prepareAudio();await audio.resume();if(choice!==audioChoice)return;enabled=true;if(host)$('monitor').textContent='Desactivar piano virtual local';
   else {$('audioStatus').textContent='Piano virtual activo. Cargando timbre de piano…';if(joined)send({type:'snapshot'});}
   await loading;
-  if(enabled&&(host||mode==='virtual')&&!host)$('audioStatus').textContent=samples.size?'Piano virtual activo · muestras acústicas':'Piano virtual activo · timbre de respaldo';
- }catch(e){enabled=false;err('No se pudo activar el audio. Toca otra vez para permitirlo.')}
+  if(choice===audioChoice&&enabled&&(host||mode==='virtual')&&!host)$('audioStatus').textContent=samples.size?'Piano virtual activo · muestras acústicas':'Piano virtual activo · timbre de respaldo';
+ }catch(e){if(choice===audioChoice){enabled=false;err('No se pudo activar el audio. Toca otra vez para permitirlo.')}}
 }
 buildKeyboard();
 $('midi').onclick=chooseMidi;$('device').onchange=selectDevice;$('stop').onclick=disconnect;
 $('panic').onclick=()=>{
  panic();
  if(host){send({type:'reset'});err('Notas y pedal liberados.');}
- else {enabled=false;$('audioStatus').textContent='Silenciado. Pulsa Piano virtual o Mi piano digital para volver a escuchar.';}
+ else {audioChoice++;enabled=false;$('audioStatus').textContent='Silenciado. Pulsa Piano virtual o Mi piano digital para volver a escuchar.';}
 };
 if(host){
  $('connect').onclick=()=>{room='';secret='';connect('create')};
@@ -235,6 +238,7 @@ if(host){
  $('virtual').onclick=chooseVirtual;$('latency').onchange=()=>{latency=Number($('latency').value);panic();if(joined)send({type:'snapshot'})};
  $('volume').oninput=()=>{if(gain)gain.gain.value=Number($('volume').value)};
 }
+window.addEventListener('blur',()=>{if(host&&fingers.size){for(const n of fingers.values())hostMidi([128,n,0]);fingers.clear();}});
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'){sync();if(host&&joined){panic();send({type:'reset'})}else if(joined){panic();send({type:'snapshot'})}}});
 window.addEventListener('pagehide',()=>{panic();if(host&&joined)send({type:'reset'});try{ws?.close()}catch{}});
 setButtons();
